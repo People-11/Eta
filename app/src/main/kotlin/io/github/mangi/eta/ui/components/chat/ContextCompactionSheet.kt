@@ -170,7 +170,7 @@ internal fun ContextCompactionMarker(
     val canInspect = !message.running && !failed && (resolvedSummary != null || hasMetrics)
     var showSheet by rememberSaveable(message.id) { mutableStateOf(false) }
 
-    val pulseAlpha = rememberActivePulse(active = message.running, label = "compaction_pulse")
+    val pulseAlpha = rememberActivePulse(active = message.running)
     val colors = MiuixTheme.colorScheme
     val pillShape = RoundedCornerShape(percent = 50)
     val containerColor = if (failed) StatusError.copy(alpha = 0.08f) else colors.surfaceContainer

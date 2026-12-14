@@ -4,13 +4,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
@@ -32,12 +27,16 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -58,6 +57,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import io.github.mangi.eta.R
 import io.github.mangi.eta.agent.overlay.toolDisplayName
 import io.github.mangi.eta.agent.terminal.files.FileActivityPayload
@@ -431,16 +431,43 @@ private fun WorkNodeBadge(icon: VariableSymbol, tone: WorkNodeTone, isDark: Bool
 @Composable
 internal fun rememberDrawPhasePulse(active: Boolean): State<Float>? {
     if (!active) return null
-    val transition = rememberInfiniteTransition(label = "work_node_pulse")
-    return transition.animateFloat(
-        initialValue = 0.55f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(820, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "work_node_pulse_alpha",
-    )
+    val phase = rememberSteppedPhase(PulsePeriodMs)
+    return remember(phase) { derivedStateOf { pulseAlpha(phase.value, minAlpha = 0.55f) } }
+}
+
+/**
+ * 装饰动画的固定步进（30fps）。任一节点失效都会让整个窗口重绘，逐帧驱动的呼吸、扫光会让运行期渲染负载
+ * 随屏幕刷新率线性增长；步进与刷新率无关，避免低刷新率屏或 LTPO 降频后再被分频成更低帧率。
+ */
+private const val DecorativeStepNanos = 1_000_000_000L / 30
+internal const val PulsePeriodMs = 1_640
+
+/**
+ * 循环相位 [0, 1)，只在帧时间跨过全局 [DecorativeStepNanos] 网格时变化。每帧都读帧时钟但同一格内写入相同值，
+ * 不会使绘制失效；所有动画共享同一帧时间与网格，在同一帧一起刷新。只用帧时钟一个时间源，界面不可见时随之暂停。
+ */
+@Composable
+internal fun rememberSteppedPhase(periodMs: Int): State<Float> {
+    val phase = remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(periodMs) {
+        while (true) {
+            withInfiniteAnimationFrameNanos { frameNanos ->
+                phase.floatValue = steppedPhase(frameNanos, periodMs)
+            }
+        }
+    }
+    return phase
+}
+
+internal fun steppedPhase(frameNanos: Long, periodMs: Int): Float {
+    val periodNanos = periodMs * 1_000_000L
+    return (frameNanos - frameNanos % DecorativeStepNanos) % periodNanos / periodNanos.toFloat()
+}
+
+/** 往返呼吸：相位前半程渐亮、后半程渐暗，与原 Reverse 模式的 tween 曲线一致。 */
+internal fun pulseAlpha(phase: Float, minAlpha: Float): Float {
+    val forward = if (phase < 0.5f) phase * 2f else 2f - phase * 2f
+    return lerp(minAlpha, 1f, FastOutSlowInEasing.transform(forward))
 }
 
 /**
@@ -457,15 +484,7 @@ internal fun ShimmerText(
 ) {
     val shimmerModifier = if (active) {
         val highlight = MiuixTheme.colorScheme.onSurface
-        val transition = rememberInfiniteTransition(label = "work_shimmer")
-        val progress = transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(1_600, easing = LinearEasing),
-            ),
-            label = "work_shimmer_progress",
-        )
+        val progress = rememberSteppedPhase(1_600)
         Modifier
             .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
             .drawWithContent {
